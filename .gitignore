@@ -1,0 +1,5 @@
+mes_visages/
+donnees_visages/
+prenom.txt
+.venv/
+__pycache__/
