@@ -5,8 +5,10 @@ ton prénom en **vert** si c'est toi, « inconnu » en **rouge** pour tout autre
 
 ## Version web (Chromebook, rien à installer)
 
-Ouvre **https://ljchabannes-sketch.github.io/cam-ai-/** dans Chrome, écris ton prénom,
-clique sur « Apprendre mon visage », et c'est parti. Tout reste dans ton navigateur.
+Ouvre **https://ljchabannes-sketch.github.io/cam-ai-/** dans Chrome, écris un prénom,
+coche la case d'accord, clique sur « Apprendre ce visage », et c'est parti.
+Tu peux ajouter plusieurs personnes (chacune devant la caméra, et d'accord) :
+l'IA les reconnaît toutes en même temps. Tout reste dans ton navigateur.
 
 ## Lancer (version Python)
 
