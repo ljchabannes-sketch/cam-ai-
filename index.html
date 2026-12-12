@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cam AI</title>
+<style>
+  /* Les couleurs de la page, en clair et en sombre */
+  :root { --fond:#f6f7f9; --carte:#ffffff; --texte:#1b1f24; --doux:#5b6470; --accent:#2563eb; --ok:#16a34a; --non:#dc2626; --bord:#dde1e6; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fond:#111418; --carte:#1b2027; --texte:#e8ebef; --doux:#9aa4b1; --accent:#5b8cff; --ok:#22c55e; --non:#f05252; --bord:#2c333d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--fond); color:var(--texte); font:16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:720px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { margin:0 0 4px; font-size:28px; }
+  .sous-titre { margin:0 0 20px; color:var(--doux); }
+  .carte { background:var(--carte); border:1px solid var(--bord); border-radius:14px; padding:16px; margin-bottom:16px; }
+  .ecran { position:relative; width:100%; aspect-ratio:4/3; background:#000; border-radius:10px; overflow:hidden; }
+  video, canvas.dessin { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transform:scaleX(-1); /* effet miroir */ }
+  .message-ecran { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:#fff; text-align:center; padding:16px; }
+  .boutons { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  button { font:inherit; padding:10px 16px; border-radius:10px; border:1px solid var(--bord); background:var(--carte); color:var(--texte); cursor:pointer; }
+  button.principal { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button:disabled { opacity:.5; cursor:default; }
+  input[type=text] { font:inherit; padding:10px 12px; border-radius:10px; border:1px solid var(--bord); background:var(--fond); color:var(--texte); width:100%; max-width:260px; }
+  label { display:block; margin-bottom:6px; font-weight:600; }
+  .barre { height:8px; background:var(--bord); border-radius:4px; overflow:hidden; margin-top:12px; }
+  .barre > div { height:100%; width:0; background:var(--accent); transition:width .1s; }
+  .etat { margin-top:10px; color:var(--doux); min-height:1.5em; }
+  .reglage { display:flex; align-items:center; gap:10px; margin-top:12px; color:var(--doux); }
+  .reglage input { flex:1; max-width:240px; }
+  .regles { color:var(--doux); font-size:14px; }
+  .regles li { margin-bottom:4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Cam AI</h1>
+  <p class="sous-titre">L'IA qui apprend ton visage, puis te reconnaît en direct. Tout reste dans ton navigateur.</p>
+
+  <div class="carte">
+    <div class="ecran">
+      <video id="video" playsinline muted></video>
+      <canvas id="dessin" class="dessin"></canvas>
+      <div id="messageEcran" class="message-ecran">Clique sur « Allumer la webcam » pour commencer.</div>
+    </div>
+    <div class="boutons">
+      <button id="boutonWebcam" class="principal">Allumer la webcam</button>
+    </div>
+    <div class="etat" id="etat">Chargement de l'IA…</div>
+  </div>
+
+  <div class="carte">
+    <label for="prenom">1. Ton prénom</label>
+    <input id="prenom" type="text" placeholder="Ex. Sam" maxlength="20">
+    <div class="boutons">
+      <button id="boutonApprendre" disabled>2. Apprendre mon visage</button>
+      <button id="boutonAjouter" disabled>Ajouter des photos</button>
+      <button id="boutonEffacer">Tout effacer</button>
+    </div>
+    <div class="barre"><div id="progression"></div></div>
+    <div class="reglage">
+      <span>Tolérance</span>
+      <input id="tolerance" type="range" min="1" max="2.5" step="0.1" value="1.4">
+      <span id="valeurTolerance">1.4</span>
+    </div>
+  </div>
+
+  <div class="carte regles">
+    <strong>Comment ça marche</strong>
+    <ul>
+      <li>Pendant l'apprentissage, bouge doucement la tête et change d'expression : l'IA prend environ 150 photos de toi.</li>
+      <li>Ensuite, ton prénom s'affiche en <span style="color:var(--ok)">vert</span> si c'est toi, « inconnu » en <span style="color:var(--non)">rouge</span> sinon.</li>
+      <li>Elle te reconnaît mal ? Clique sur « Ajouter des photos », avec un autre éclairage. Ou monte un peu la tolérance.</li>
+      <li>Seulement ton propre visage. Elle ne connaît qu'une personne et ne cherche jamais qui est quelqu'un d'autre.</li>
+      <li>Les photos ne quittent jamais ton ordinateur. « Tout effacer » les supprime.</li>
+    </ul>
+  </div>
+</main>
+
+<script type="module">
+// ======================================================================
+// Cam AI, version web : la même idée que webcam.py, mais dans le navigateur.
+// 1. MediaPipe trouve OÙ est le visage dans l'image (pas À QUI il est).
+// 2. On découpe le visage, on le met en 32 × 32 gris, et on égalise la lumière.
+// 3. Pour reconnaître : on cherche ta photo la plus ressemblante.
+//    Si elle est assez proche → ton prénom. Sinon → « inconnu ».
+// ======================================================================
+import { FilesetResolver, FaceDetector } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/vision_bundle.mjs";
+
+const TAILLE = 32;          // les visages sont réduits à 32 × 32 pixels
+const PHOTOS_PAR_SEANCE = 150;
+const CLE = "cam-ai-v1";    // nom du rangement dans le navigateur
+
+const video = document.getElementById("video");
+const dessin = document.getElementById("dessin");
+const pinceau = dessin.getContext("2d");
+const etat = document.getElementById("etat");
+const messageEcran = document.getElementById("messageEcran");
+const champPrenom = document.getElementById("prenom");
+const boutonApprendre = document.getElementById("boutonApprendre");
+const boutonAjouter = document.getElementById("boutonAjouter");
+const progression = document.getElementById("progression");
+const curseur = document.getElementById("tolerance");
+
+// Une petite toile cachée pour découper les visages
+const decoupe = document.createElement("canvas");
+decoupe.width = decoupe.height = TAILLE;
+const ciseaux = decoupe.getContext("2d", { willReadFrequently: true });
+
+let detecteur = null;   // le détecteur de visages MediaPipe
+let photos = [];        // tes visages, chacun = une liste de 1024 nombres
+let seuil = null;       // la distance au-delà de laquelle on répond « inconnu »
+let enCapture = 0;      // combien de photos il reste à prendre
+let dernierePhoto = 0;
+
+// ---------- Sauvegarde dans le navigateur (localStorage) ----------
+function sauver() {
+  try {
+    // Chaque nombre est rangé sur 1 octet (0 à 255) pour prendre peu de place
+    const octets = photos.map(p => Array.from(p, v => Math.max(0, Math.min(255, Math.round(v * 40 + 128)))));
+    localStorage.setItem(CLE, JSON.stringify({ prenom: champPrenom.value, photos: octets }));
+  } catch (e) { /* stockage plein ou bloqué : tant pis, ça marche quand même pour cette visite */ }
+}
+function charger() {
+  try {
+    const donnees = JSON.parse(localStorage.getItem(CLE) || "null");
+    if (!donnees) return;
+    champPrenom.value = donnees.prenom || "";
+    photos = donnees.photos.map(o => Float32Array.from(o, v => (v - 128) / 40));
+  } catch (e) { photos = []; }
+}
+
+// ---------- Transformer un visage en empreinte ----------
+function empreinte(boite) {
+  // Découpe un carré un peu plus grand que le visage, le réduit en 32 × 32
+  const cote = Math.max(boite.width, boite.height) * 1.1;
+  const cx = boite.originX + boite.width / 2, cy = boite.originY + boite.height / 2;
+  ciseaux.drawImage(video, cx - cote / 2, cy - cote / 2, cote, cote, 0, 0, TAILLE, TAILLE);
+  const pixels = ciseaux.getImageData(0, 0, TAILLE, TAILLE).data;
+  // Passe en gris
+  const gris = new Float32Array(TAILLE * TAILLE);
+  for (let i = 0; i < gris.length; i++) gris[i] = 0.299 * pixels[4*i] + 0.587 * pixels[4*i+1] + 0.114 * pixels[4*i+2];
+  // Égalise la lumière : on retire la moyenne et on divise par l'écart-type
+  // (comme equalizeHist dans la version Python : la lumière de la pièce compte moins)
+  let moyenne = 0; for (const v of gris) moyenne += v; moyenne /= gris.length;
+  let ecart = 0; for (const v of gris) ecart += (v - moyenne) ** 2; ecart = Math.sqrt(ecart / gris.length) || 1;
+  for (let i = 0; i < gris.length; i++) gris[i] = (gris[i] - moyenne) / ecart;
+  return gris;
+}
+
+function distance(a, b) {
+  let s = 0; for (let i = 0; i < a.length; i++) s += (a[i] - b[i]) ** 2;
+  return Math.sqrt(s / a.length);
+}
+function plusProche(e, memoire) {
+  let meilleure = Infinity;
+  for (const p of memoire) { const d = distance(e, p); if (d < meilleure) meilleure = d; }
+  return meilleure;
+}
+
+// ---------- Apprendre : régler le seuil ----------
+function apprendre() {
+  if (photos.length < 20) { seuil = null; return; }
+  // 1 photo sur 5 est gardée de côté pour mesurer à quelle distance sont TES propres photos
+  const memoire = photos.filter((_, i) => i % 5 !== 0);
+  const reglage = photos.filter((_, i) => i % 5 === 0);
+  const distances = reglage.map(p => plusProche(p, memoire)).sort((a, b) => a - b);
+  const p95 = distances[Math.floor(distances.length * 0.95)] ?? distances.at(-1);
+  seuil = p95 * Number(curseur.value);
+}
+
+// ---------- La boucle qui tourne à chaque image de la webcam ----------
+function boucle() {
+  if (video.readyState >= 2 && detecteur) {
+    dessin.width = video.videoWidth; dessin.height = video.videoHeight;
+    pinceau.clearRect(0, 0, dessin.width, dessin.height);
+    const resultat = detecteur.detectForVideo(video, performance.now());
+    // On garde le plus grand visage (celui le plus près de la caméra)
+    const visage = resultat.detections
+      .map(d => d.boundingBox)
+      .sort((a, b) => b.width * b.height - a.width * a.height)[0];
+
+    if (visage) {
+      const e = empreinte(visage);
+      let couleur = "#5b8cff", texte = "";
+      if (enCapture > 0) {
+        if (performance.now() - dernierePhoto > 60) {   // une photo toutes les 0,06 s
+          photos.push(e); enCapture--; dernierePhoto = performance.now();
+          progression.style.width = `${100 * (PHOTOS_PAR_SEANCE - enCapture) / PHOTOS_PAR_SEANCE}%`;
+          if (enCapture === 0) finCapture();
+        }
+        texte = `${PHOTOS_PAR_SEANCE - enCapture}/${PHOTOS_PAR_SEANCE}`;
+      } else if (seuil !== null) {
+        const d = plusProche(e, photos);
+        const reconnu = d <= seuil;
+        couleur = reconnu ? "#22c55e" : "#f05252";
+        texte = `${reconnu ? (champPrenom.value || "Moi") : "inconnu"} (${(d / seuil).toFixed(2)})`;
+      }
+      // Le dessin est retourné en miroir comme la vidéo : on écrit le texte à l'endroit
+      pinceau.strokeStyle = couleur; pinceau.lineWidth = 4;
+      pinceau.strokeRect(visage.originX, visage.originY, visage.width, visage.height);
+      if (texte) {
+        pinceau.save();
+        pinceau.scale(-1, 1);
+        pinceau.font = "bold 28px system-ui, sans-serif";
+        pinceau.fillStyle = couleur;
+        pinceau.fillText(texte, -(visage.originX + visage.width), visage.originY - 10);
+        pinceau.restore();
+      }
+    }
+  }
+  requestAnimationFrame(boucle);
+}
+
+function finCapture() {
+  apprendre(); sauver();
+  boutonApprendre.disabled = boutonAjouter.disabled = false;
+  etat.textContent = `C'est appris ! ${photos.length} photos. Regarde la caméra : ton prénom doit s'afficher en vert.`;
+}
+
+function lancerCapture(nouveau) {
+  if (!champPrenom.value.trim()) { etat.textContent = "Écris d'abord ton prénom (étape 1)."; champPrenom.focus(); return; }
+  if (nouveau) photos = [];
+  seuil = null; enCapture = PHOTOS_PAR_SEANCE; progression.style.width = "0";
+  boutonApprendre.disabled = boutonAjouter.disabled = true;
+  etat.textContent = "Reste seul devant la caméra, bouge doucement la tête et change d'expression…";
+}
+
+// ---------- Les boutons ----------
+document.getElementById("boutonWebcam").onclick = async (evenement) => {
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: "user" }, audio: false });
+    await video.play();
+    messageEcran.hidden = true;
+    evenement.target.hidden = true;
+    boutonApprendre.disabled = !detecteur;
+    boutonAjouter.disabled = !detecteur || photos.length === 0;
+    etat.textContent = seuil !== null ? `Je me souviens de toi (${photos.length} photos). Regarde la caméra !` : "Écris ton prénom, puis clique sur « Apprendre mon visage ».";
+  } catch (e) {
+    etat.textContent = "Impossible d'ouvrir la webcam : autorise-la dans la barre d'adresse, puis réessaie.";
+  }
+};
+boutonApprendre.onclick = () => lancerCapture(true);
+boutonAjouter.onclick = () => lancerCapture(false);
+document.getElementById("boutonEffacer").onclick = () => {
+  photos = []; seuil = null; champPrenom.value = "";
+  try { localStorage.removeItem(CLE); } catch (e) {}
+  progression.style.width = "0"; boutonAjouter.disabled = true;
+  etat.textContent = "Tout est effacé.";
+};
+curseur.oninput = () => { document.getElementById("valeurTolerance").textContent = curseur.value; apprendre(); };
+champPrenom.onchange = sauver;
+
+// ---------- Démarrage : charger le détecteur de visages ----------
+charger(); apprendre();
+try {
+  const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm");
+  detecteur = await FaceDetector.createFromOptions(vision, {
+    baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite" },
+    runningMode: "VIDEO",
+  });
+  etat.textContent = "L'IA est prête. Allume la webcam.";
+  if (video.srcObject) { boutonApprendre.disabled = false; boutonAjouter.disabled = photos.length === 0; }
+} catch (e) {
+  etat.textContent = "Impossible de charger l'IA : vérifie ta connexion Internet et recharge la page.";
+  console.error(e);
+}
+requestAnimationFrame(boucle);
+</script>
+</body>
+</html>

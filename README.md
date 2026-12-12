@@ -3,7 +3,12 @@
 Une petite IA qui apprend **ton** visage avec ta webcam, puis te reconnaît en direct :
 ton prénom en **vert** si c'est toi, « inconnu » en **rouge** pour tout autre visage.
 
-## Lancer
+## Version web (Chromebook, rien à installer)
+
+Ouvre **https://ljchabannes-sketch.github.io/cam-ai-/** dans Chrome, écris ton prénom,
+clique sur « Apprendre mon visage », et c'est parti. Tout reste dans ton navigateur.
+
+## Lancer (version Python)
 
 1. Installe [Python](https://www.python.org/downloads/). Sur Windows, coche « Add Python to PATH ».
 2. Télécharge ce dépôt (bouton vert **Code → Download ZIP**) et dézippe-le.
